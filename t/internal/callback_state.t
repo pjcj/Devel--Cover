@@ -207,6 +207,64 @@ PERL
   is $out,    "0\n", "$label: autosplit sub keeps the error number";
 }
 
+sub test_stat ($label, $options) {
+  my $progs = {
+    dir => [<<'PERL', "dir\n"],
+use lib "lib";
+stat "adir";
+require Lazy;
+my $is_dir = -d _;
+print $is_dir ? "dir\n" : "not dir\n";
+PERL
+    link => [<<'PERL', "not link\n"],
+use lib "lib";
+lstat "adir";
+require Lazy;
+my $is_link = -l _;
+print $is_link ? "link\n" : "not link\n";
+PERL
+    missing => [<<'PERL', "missing\n"],
+use lib "lib";
+stat "nosuch";
+require Lazy;
+my $exists = -e _;
+print $exists ? "exists\n" : "missing\n";
+PERL
+    handle => [<<'PERL', "binary\n"],
+use lib "lib";
+open my $fh, "<", "bin.dat" or die "Cannot read bin.dat: $!";
+stat $fh;
+require Lazy;
+my $is_binary = -B _;
+print $is_binary ? "binary\n" : "not binary\n";
+PERL
+    name => [<<'PERL', "binary\n"],
+use lib "lib";
+stat "bin.dat";
+require Lazy;
+my $is_binary = -B _;
+print $is_binary ? "binary\n" : "not binary\n";
+PERL
+    eval => [<<'PERL', "missing\n"],
+stat "nosuch";
+eval qq{\n#line 1 "adir"\n1;\n};
+my $exists = -e _;
+print $exists ? "exists\n" : "missing\n";
+PERL
+  };
+  for my $name (sort keys %$progs) {
+    my ($prog, $want) = $progs->{$name}->@*;
+    my $dir  = new_dir;
+    my $adir = File::Spec->catdir($dir, "adir");
+    mkdir $adir or die "Cannot mkdir $adir: $!";
+    write_file(File::Spec->catfile($dir, "bin.dat"), "\0" x 512);
+    write_file(File::Spec->catfile($dir, "prog.pl"), $prog);
+    my ($out, $status) = run_covered($dir, $options, "prog.pl");
+    is $status, 0,     "$label: stat $name program exits 0" or diag $out;
+    is $out,    $want, "$label: stat $name program keeps the stat buffer";
+  }
+}
+
 sub main () {
   for my $mode (@Modes) {
     test_each(@$mode);
@@ -214,6 +272,7 @@ sub main () {
     test_line_number(@$mode);
     test_errno(@$mode);
     test_errno_autosplit(@$mode);
+    test_stat(@$mode);
   }
   done_testing;
 }
