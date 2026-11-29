@@ -16,6 +16,7 @@ use FindBin ();
 use lib "$FindBin::Bin/../lib", $FindBin::Bin,
   qw( ./lib ./blib/lib ./blib/arch );
 
+use Config     qw( %Config );
 use Cwd        qw( getcwd );
 use File::Spec ();
 use File::Temp qw( tempdir );
@@ -95,8 +96,125 @@ PERL
   }
 }
 
+sub test_read_loop ($label, $options) {
+  my $dir = new_dir;
+  write_file(File::Spec->catfile($dir, "a.txt"),   "one\ntwo\nthree\nfour\n");
+  write_file(File::Spec->catfile($dir, "b.txt"),   "x\ny\n");
+  write_file(File::Spec->catfile($dir, "prog.pl"), <<'PERL');
+use lib "lib";
+while (<>) {
+  require Lazy if /two/;
+  print "$ARGV:$.: $_";
+} continue {
+  close ARGV if eof;
+}
+PERL
+  my ($out, $status) = run_covered($dir, $options, "prog.pl", "a.txt", "b.txt");
+  is $status, 0,      "$label: read loop exits 0" or diag $out;
+  is $out,    <<TEXT, "$label: read loop keeps every line and its number";
+a.txt:1: one
+a.txt:2: two
+a.txt:3: three
+a.txt:4: four
+b.txt:1: x
+b.txt:2: y
+TEXT
+}
+
+sub test_line_number ($label, $options) {
+  my $dir = new_dir;
+  write_file(File::Spec->catfile($dir, "data.txt"), "one\ntwo\nthree\n");
+  write_file(File::Spec->catfile($dir, "prog.pl"),  <<'PERL');
+use lib "lib";
+$SIG{__WARN__} = sub { print "warn: $_[0]" };
+open my $in, "<", "data.txt" or die "Cannot read data.txt: $!";
+my $line = <$in>;
+$line = <$in>;
+require Lazy;
+my $at_end = eof;
+print "line: $.\n";
+print "eof: ", ($at_end ? 1 : 0), "\n";
+warn "w";
+PERL
+  my ($out, $status) = run_covered($dir, $options, "prog.pl");
+  is $status, 0,        "$label: line number program exits 0" or diag $out;
+  is $out,    <<'TEXT', "$label: load keeps the last-read handle";
+line: 2
+eof: 0
+warn: w at prog.pl line 10, <$in> line 2.
+TEXT
+}
+
+sub test_errno ($label, $options) {
+  my $dir = new_dir;
+  my ($out, $status) = run_covered($dir, $options, "-e", 'die qq(boom\n)');
+  is $status, 255 << 8, "$label: die in -e exits 255" or diag $out;
+  is $out,    "boom\n", "$label: die in -e prints its message";
+
+  write_file(File::Spec->catfile($dir, "prog.pl"), qq(die "boom\\n";\n));
+  write_file(File::Spec->catfile($dir, "lib", "Hide.pm"), <<'PERL');
+package Hide;
+unshift @INC,
+  sub { die "hidden\n" if $_[1] eq "CPAN/DistnameInfo.pm"; return };
+1;
+PERL
+  ($out, $status) = run_perl(
+    $dir, "-I$Lib", "-I$Arch", "-Ilib",
+    "-MHide", cover_switch($options), "prog.pl",
+  );
+  is $status, 255 << 8, "$label: die in a file exits 255" or diag $out;
+  is $out,    "boom\n", "$label: die in a file prints its message";
+
+  write_file(File::Spec->catfile($dir, "lib", "HidePod.pm"), <<'PERL');
+package HidePod;
+unshift @INC, sub {
+  return unless $_[1] =~ m{^Pod/Coverage};
+  $! = 2;
+  die "Can't locate $_[1] in \@INC (hidden)\n";
+};
+1;
+PERL
+  ($out, $status) = run_perl(
+    $dir,        "-I$Lib",
+    "-I$Arch",   "-Ilib",
+    "-MHidePod", cover_switch($options),
+    "-e",        'die qq(boom\n)',
+  );
+  is $status, 255 << 8, "$label: die with no Pod::Coverage exits 255"
+    or diag $out;
+  is $out, "boom\n", "$label: die with no Pod::Coverage prints its message";
+
+  my $old = $ENV{PERL5LIB};
+  local $ENV{PERL5LIB} = join $Config{path_sep}, "$dir/nosuch",
+    defined $old && length $old ? $old : ();
+  ($out, $status) = run_covered($dir, $options, "-e", 'die qq(boom\n)');
+  is $status, 255 << 8, "$label: die with a missing lib exits 255" or diag $out;
+  is $out,    "boom\n", "$label: die with a missing lib prints its message";
+}
+
+sub test_errno_autosplit ($label, $options) {
+  my $dir = new_dir;
+  write_file(File::Spec->catfile($dir, "prog.pl"), <<'PERL');
+f();
+$! = 0;
+f();
+print $! + 0, "\n";
+#line 1 "blib/lib/Nosuch.pm (autosplit into blib/lib/auto/Nosuch/f.al)"
+sub f { 1 }
+PERL
+  my ($out, $status) = run_covered($dir, $options, "prog.pl");
+  is $status, 0,     "$label: autosplit sub program exits 0" or diag $out;
+  is $out,    "0\n", "$label: autosplit sub keeps the error number";
+}
+
 sub main () {
-  test_each(@$_) for @Modes;
+  for my $mode (@Modes) {
+    test_each(@$mode);
+    test_read_loop(@$mode);
+    test_line_number(@$mode);
+    test_errno(@$mode);
+    test_errno_autosplit(@$mode);
+  }
   done_testing;
 }
 
