@@ -108,6 +108,7 @@ my %Run;                                     # Data collected from the run
 our $File;                # Last filename we saw.  (localised)
 our $Line;                # Last line number we saw.  (localised)
 our $Walk_seen;           # CVs walked this check_files run.  (localised)
+our $Keep_iterators;      # Walk leaves hashes in each loops alone.  (localised)
 our $Collect;             # Whether we are collecting coverage data (localised)
 our %Files;               # Cached use_file decisions, read by the XS side
 our %Noreturn;            # Subs that never return, per file, read by the XS
@@ -568,6 +569,8 @@ sub use_file ($file) {
     || $Silent
     || $file =~ $Devel::Cover::DB::Ignore_filenames;
 
+  # An each loop of the program may be in progress
+  local $Keep_iterators = 1;
   add_cvs();
   $Files{$file}
 }
@@ -612,6 +615,8 @@ sub ref_cvs ($sv, $seen, $depth = 1) {
   return () unless $depth;
   return () if $sv->can("SvSTASH") && ref($sv->SvSTASH) ne "B::SPECIAL";
   return () if $sv->MAGICAL;
+  # reading the hash would start an each loop of the running program again
+  return () if $Keep_iterators && $r eq "B::HV" && $sv->RITER != -1;
   return () if $seen->{$$sv}++;
   my @elems = $r eq "B::AV" ? $sv->ARRAY : do { my %h = $sv->ARRAY; values %h };
   map ref_cvs($_, $seen, $depth - 1), @elems
@@ -2052,8 +2057,11 @@ is where a method modifier keeps the sub it replaced.  Descent stops
 after one container so a wrapper's own deeper machinery is not reached.
 Blessed containers are not descended, so a sub closing over an object
 does not drag its whole graph in, and magical containers are not
-descended because reading a tied one would run user code.  The seen hash
-guards against cyclic structures.
+descended because reading a tied one would run user code.  The walk that
+runs while the program runs leaves a hash whose C<each> iterator is in use
+alone, because reading it resets the iterator and the loop of the program
+would start again.  Every other walk reads every plain hash.  The seen
+hash guards against cyclic structures.
 
 =head2 pad_cvs ($cv, $seen = {})
 

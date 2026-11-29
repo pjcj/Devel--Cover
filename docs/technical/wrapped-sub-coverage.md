@@ -80,6 +80,20 @@ within one plain container. It does not find an original that is
 
 Entry recording, below, covers all three (GH-606).
 
+`B::HV::ARRAY` resets the iterator that `each`, `keys` and `values` share. The
+pad walk also runs when the first statement of a new file runs, which can be
+inside an `each` loop of the program. So that walk leaves a hash whose iterator
+is in use alone. The walks at CHECK time and at report time read every plain
+hash, so the report still finds an original that such a hash holds then. The
+report misses an original only when the hash no longer holds it by then and it
+never ran. Those two walks still reset the iterator of each hash that they read.
+A program that starts an `each` loop while it compiles and goes on with it at
+run time sees the loop start again. `Hash::Util::bucket_array` reads the keys of
+a hash from its buckets without the iterator, and a hash slice then fetches the
+values, so every walk could read every hash that way and both limits would go.
+The walk does not do so, because that would load Hash::Util into every covered
+process, and a fetch from a locked hash would need care.
+
 ## Entry recording
 
 The heuristic re-discovers subs by walking the symbol table and pads, so it is
