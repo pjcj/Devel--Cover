@@ -135,6 +135,86 @@ PROG
   is $sub && $sub->[0]->covered, 1, "and is reported as covered";
 }
 
+# A hash left part way through an each loop still gives its subs to the report.
+sub test_each_in_progress () {
+  my $f = covered_file("WrappedEach", <<'PERL', <<'PROG', "21\n") or return;
+package WrappedEach;
+
+sub original {
+  my $n = shift;
+  $n * 2;
+}
+
+sub never {
+  my $n = shift;
+  $n * 3;
+}
+
+my %tbl = (orig => \&original, never => \&never, pad => 1);
+my ($k) = each %tbl;
+*original = sub { $tbl{orig}->(shift) + 1 };
+*never    = sub { $tbl{never}->(shift) + 1 };
+
+1;
+PERL
+use WrappedEach;
+print WrappedEach::original(10), "\n";
+PROG
+
+  my $stmt = $f->statement;
+  for my $line (4, 5) {
+    my $l = $stmt->location($line);
+    ok $l, "mid-each wrapped sub body statement on line $line is collected";
+    is $l && $l->[0]->covered, 1, "and has a count";
+  }
+  my $sub = $f->subroutine->location(3);
+  ok $sub, "the mid-each wrapped sub is collected";
+  is $sub && $sub->[0]->covered, 1, "and is reported as covered";
+
+  for my $line (9, 10) {
+    my $l = $stmt->location($line);
+    ok $l, "never-run sub body statement on line $line is collected";
+    is $l && $l->[0]->covered, 0, "and has no count";
+  }
+  my $never = $f->subroutine->location(8);
+  ok $never, "the never-run mid-each wrapped sub is collected";
+  is $never && $never->[0]->name,    "never", "and keeps its name";
+  is $never && $never->[0]->covered, 0,       "and is reported as uncovered";
+}
+
+# A hash only file-scope code reaches, left in an each loop, still gives subs.
+sub test_each_in_file_pad () {
+  my $f = covered_file("WrappedUnused", <<'PERL', <<'PROG', "42\n") or return;
+package WrappedUnused;
+use feature "state";
+
+sub original {
+  my $n = shift;
+  $n * 2;
+}
+
+state $tbl = { orig => \&original, pad => 1 };
+my ($k) = each %$tbl;
+*original = sub { 42 };
+
+1;
+PERL
+use WrappedUnused;
+print WrappedUnused::original(), "\n";
+PROG
+
+  my $stmt = $f->statement;
+  for my $line (5, 6) {
+    my $l = $stmt->location($line);
+    ok $l, "file-pad mid-each sub body statement on line $line is collected";
+    is $l && $l->[0]->covered, 0, "and has no count";
+  }
+  my $sub = $f->subroutine->location(4);
+  ok $sub, "the file-pad mid-each sub is collected";
+  is $sub && $sub->[0]->name,    "original", "and keeps its name";
+  is $sub && $sub->[0]->covered, 0,          "and is reported as uncovered";
+}
+
 # A wrapper that reaches the original through a plain array it closes over,
 # the list-of-modifiers form.  The pad walk must descend through the array.
 sub test_array_wrapped_sub () {
@@ -332,6 +412,8 @@ PROG
 sub main () {
   test_glob_wrapped_sub;
   test_hash_wrapped_sub;
+  test_each_in_progress;
+  test_each_in_file_pad;
   test_array_wrapped_sub;
   test_tied_container;
   test_moose_around_original;

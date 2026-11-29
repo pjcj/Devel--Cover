@@ -108,6 +108,7 @@ my %Run;                                     # Data collected from the run
 our $File;                # Last filename we saw.  (localised)
 our $Line;                # Last line number we saw.  (localised)
 our $Walk_seen;           # CVs walked this check_files run.  (localised)
+our $Keep_iterators;      # Walk leaves hashes in each loops alone.  (localised)
 our $Collect;             # Whether we are collecting coverage data (localised)
 our %Files;               # Cached use_file decisions, read by the XS side
 our %Noreturn;            # Subs that never return, per file, read by the XS
@@ -153,6 +154,8 @@ sub has_select { scalar @Select_re }
 
 sub check {
   return unless $Initialised;
+  # The program keeps its error number
+  local $!;
 
   check_files();
 
@@ -339,6 +342,9 @@ sub import ($class, @o) {
     check();
     set_first_init_and_end();
   }
+
+  # Loading modules sets $!, and plain perl starts a program with it clear
+  $! = 0;  ## no critic (RequireLocalizedPunctuationVars)
 }
 
 sub populate_run {
@@ -545,6 +551,9 @@ sub use_file ($file) {
   # optimisation provides a reasonable speedup.
   return $Files{$file} if exists $Files{$file};
 
+  # The program keeps its error number and its last-read handle
+  local ($!, $.);
+
   # just don't call your filenames 0
   while ($file =~ $find_filename) { $file = $1 || $2 || $3 || $4 }
   $file = autosplit_parent($file);
@@ -568,6 +577,8 @@ sub use_file ($file) {
     || $Silent
     || $file =~ $Devel::Cover::DB::Ignore_filenames;
 
+  # An each loop of the program may be in progress
+  local $Keep_iterators = 1;
   add_cvs();
   $Files{$file}
 }
@@ -612,6 +623,8 @@ sub ref_cvs ($sv, $seen, $depth = 1) {
   return () unless $depth;
   return () if $sv->can("SvSTASH") && ref($sv->SvSTASH) ne "B::SPECIAL";
   return () if $sv->MAGICAL;
+  # reading the hash would start an each loop of the running program again
+  return () if $Keep_iterators && $r eq "B::HV" && $sv->RITER != -1;
   return () if $seen->{$$sv}++;
   my @elems = $r eq "B::AV" ? $sv->ARRAY : do { my %h = $sv->ARRAY; values %h };
   map ref_cvs($_, $seen, $depth - 1), @elems
@@ -1868,6 +1881,7 @@ Run from a C<CHECK> block once the main program has compiled.  Takes a
 first pass over the symbol table with L</check_files>, drops criteria that
 cannot be collected - mcdc without condition, pod without a pod coverage
 module - prints the banner and records run metadata with L</populate_run>.
+It localises C<$!>, so that the program keeps its error number.
 
 =head2 first_init
 
@@ -1899,7 +1913,10 @@ and it prints an apology and exits.
 The entry point for C<use Devel::Cover>.  Appends any options from
 C<DEVEL_COVER_OPTIONS>, parses them, arranges C<blib> handling, compiles
 the select, ignore and inc patterns, bootstraps the XS code and
-initialises the database and criteria.  A second call returns at once.
+initialises the database and criteria.  It ends by setting C<$!> to 0,
+since perl and the code here leave it set while they load modules and test
+files, and a program under plain perl starts with it clear.  A second call
+returns at once.
 Under mod_perl the C<CHECK>-time work runs here instead, since mod_perl
 compiles the module long after perl's own C<CHECK> phase.
 
@@ -2019,7 +2036,9 @@ select patterns are tried first, then the ignore patterns, then the inc
 directories, and an unmatched file is used if it exists.  The XS code
 calls this the first time each file is executed, so the cache matters.  It
 also refreshes the CV list via L</add_cvs> in case the symbol table has
-been manipulated since the last look.
+been manipulated since the last look.  It localises C<$!> and C<$.>, so
+that the file tests and the read of the file leave the error number and
+the last-read handle of the program as they were.
 
 =head2 check_file ($cv)
 
@@ -2052,8 +2071,11 @@ is where a method modifier keeps the sub it replaced.  Descent stops
 after one container so a wrapper's own deeper machinery is not reached.
 Blessed containers are not descended, so a sub closing over an object
 does not drag its whole graph in, and magical containers are not
-descended because reading a tied one would run user code.  The seen hash
-guards against cyclic structures.
+descended because reading a tied one would run user code.  The walk that
+runs while the program runs leaves a hash whose C<each> iterator is in use
+alone, because reading it resets the iterator and the loop of the program
+would start again.  Every other walk reads every plain hash.  The seen
+hash guards against cyclic structures.
 
 =head2 pad_cvs ($cv, $seen = {})
 

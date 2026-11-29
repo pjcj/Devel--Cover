@@ -449,17 +449,46 @@ static void set_firsts_if_needed(pTHX) {
   }
 }
 
-/* Ask Devel::Cover::use_file whether we want to collect from FILE.  The
-   require-tree capture uses this under -replace_ops 0 to decide at capture
-   time whether a require's optree is worth keeping. */
+/* The stat state of the program while Devel::Cover::use_file runs */
+typedef struct {
+  Stat_t statcache;
+  int    laststatval;
+  U16    laststype;
+  GV    *statgv;
+  SV    *statname;
+} dc_saved_stat;
+
+/* Restore the stat state when use_file returns and when it dies */
+static void restore_stat(pTHX_ void *p) {
+  dc_saved_stat *saved = (dc_saved_stat *)p;
+
+  PL_statcache   = saved->statcache;
+  PL_laststatval = saved->laststatval;
+  PL_laststype   = saved->laststype;
+  PL_statgv      = saved->statgv;
+  sv_setsv(PL_statname, saved->statname);
+  SvREFCNT_dec(saved->statname);
+  Safefree(saved);
+}
+
+/* Ask Devel::Cover::use_file whether to collect from FILE, and keep the stat
+   buffer of the program, which the Perl code of the call replaces. */
 static int file_wanted(pTHX_ const char *file) {
   dSP;
   int count, wanted;
   SV *rv;
+  dc_saved_stat *saved;
 
   if (!file) return 0;
 
   ENTER;
+  Newx(saved, 1, dc_saved_stat);
+  saved->statcache   = PL_statcache;
+  saved->laststatval = PL_laststatval;
+  saved->laststype   = PL_laststype;
+  saved->statgv      = PL_statgv;
+  saved->statname    = newSVsv(PL_statname);
+  SAVEDESTRUCTOR_X(restore_stat, saved);
   SAVETMPS;
   PUSHMARK(SP);
   XPUSHs(sv_2mortal(newSVpv(file, 0)));
@@ -508,33 +537,14 @@ static int check_if_collecting(pTHX_ COP *cop) {
 
       if (!found && !MY_CXT.classifying_file
           && !strnEQ(file, "(reeval ", 8)) {
-        dSP;
-        int count;
-        SV *rv;
-
         ENTER;
-        SAVETMPS;
         SAVEINT(MY_CXT.classifying_file);
         MY_CXT.classifying_file = 1;
 
-        PUSHMARK(SP);
-        XPUSHs(sv_2mortal(newSVpv(file, 0)));
-        PUTBACK;
-
-        count = call_pv("Devel::Cover::use_file", G_SCALAR);
-
-        SPAGAIN;
-
-        if (count != 1)
-          croak("use_file returned %d values\n", count);
-
-        rv = POPs;
-        MY_CXT.collecting_here = SvTRUE(rv) ? 1 : 0;
+        MY_CXT.collecting_here = file_wanted(aTHX_ file);
 
         NDEB(D(L, "-- %s - %d\n", file, MY_CXT.collecting_here));
 
-        PUTBACK;
-        FREETMPS;
         LEAVE;
       }
 

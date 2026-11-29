@@ -1,6 +1,11 @@
 Devel::Cover history
 
 {{$NEXT}}
+- Keep the `each` position of a hash, `$.`, `eof`, the stat buffer `_` and `$!`
+  of a covered program as they were when the program first runs a file, and
+  clear `$!` when Devel::Cover has loaded, so that a loop that loads a module no
+  longer starts again or skips input, and a program that dies exits with the
+  status that plain perl gives (GH-942)
 - Keep the structure of each merged database when the first database given to
   `cover` has none, as when it is an empty directory, so the report no longer
   shows `n/a` for every file and `-write` no longer writes a database with no
