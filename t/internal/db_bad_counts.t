@@ -21,7 +21,7 @@ use File::Glob qw( bsd_glob );
 use File::Path qw( make_path );
 use File::Spec ();
 use File::Temp qw( tempdir );
-use Test::More import => [qw( diag done_testing is isnt like ok )];
+use Test::More import => [qw( diag done_testing is is_deeply isnt like ok )];
 
 use Devel::Cover::DB             ();
 use Devel::Cover::DB::IO         ();
@@ -95,6 +95,25 @@ sub set_count ($db, $criterion, $value, $only = undef) {
     );
   }
   $set or die "Cannot find a $criterion count to set in $db";
+}
+
+sub set_complexity ($db, $value) {
+  my $set = 0;
+  for my $file (db_files($db, "structure/*")) {
+    edit_file(
+      $file,
+      sub ($data) {
+        return unless ($data->{file} // "") =~ /Foo\.pm$/;
+        for my $subs (values $data->{complexity}->%*) {
+          for my $cc (values %$subs) {
+            $cc->[0] = $value;
+            $set++;
+          }
+        }
+      },
+    );
+  }
+  $set or die "Cannot find a complexity to set in $db";
 }
 
 sub cover_error ($db) {
@@ -220,12 +239,49 @@ sub test_check_counts () {
   }
 }
 
+sub test_bad_complexity () {
+  my @good
+    = Devel::Cover::DB::_cc_entries({ 3 => { pick => [2, undef, "4"] } }, {});
+  is_deeply [map $_->{cc}, @good], [2, "4"],
+    "an integer and a string of digits are accepted";
+  for my $value ("<b>", "3<b>", "-1", "1.5", "3\n", "", [1], {}) {
+    my $name = ref $value || "'$value'" =~ s/\n/\\n/r;
+    my $cc   = { 3 => { pick => [$value] } };
+    ok !eval { Devel::Cover::DB::_cc_entries($cc, {}); 1 },
+      "the complexity $name is refused";
+    is $@, "Devel::Cover: bad complexity for sub pick in the database\n",
+      "the error for $name names the sub";
+  }
+  my $later = { 3 => { pick => [2, "<b>"] } };
+  ok !eval { Devel::Cover::DB::_cc_entries($later, {}); 1 },
+    "a bad complexity after a good one is refused";
+  is $@, "Devel::Cover: bad complexity for sub pick in the database\n",
+    "the error for the second complexity names the sub";
+  my $digit = { 3 => { pick => ["\x{663}"] } };
+  ok !eval { Devel::Cover::DB::_cc_entries($digit, {}); 1 },
+    "a complexity that is a non-ASCII digit is refused";
+  is $@, "Devel::Cover: bad complexity for sub pick in the database\n",
+    "the error for a non-ASCII digit names the sub";
+
+  my $report = eval { require HTML::Entities; 1 } ? "html_crisp" : "text";
+  my ($tmpdir, $db) = build_db;
+  set_complexity($db, "3<b>");
+  my $outdir = File::Spec->catdir($tmpdir, "out");
+  my ($out, $exit)
+    = run_cover("--report", $report, "--outputdir", $outdir, "--silent", $db);
+  isnt $exit, 0, "cover fails on a bad complexity";
+  like $out, qr/bad complexity for sub \w+ in the database/,
+    "cover names the sub";
+  is scalar(() = bsd_glob("$outdir/*.html")), 0, "cover doesn't write a page";
+}
+
 sub main () {
   test_good_database;
   test_cover_dies;
   test_second_run;
   test_cover_command;
   test_check_counts;
+  test_bad_complexity;
   done_testing;
 }
 

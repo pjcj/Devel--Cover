@@ -478,6 +478,8 @@ sub _cc_entries ($cc_hash, $end_hash) {
       for my $scount (0 .. $#$cc_arr) {
         my $cc = $cc_arr->[$scount];
         next unless defined $cc;
+        die "Devel::Cover: bad complexity for sub $sub_name in the database\n"
+          if ref $cc || $cc !~ /\A[0-9]+\z/;
         push @entries, {
             name => $sub_name,
             line => $line,
@@ -2054,7 +2056,7 @@ top level.
 
 Return one entry per subroutine in the complexity hash C<$cc_hash>, sorted by
 line and name, each holding its name, first line, end line and cyclomatic
-complexity.
+complexity. Die when a complexity is defined and is negative or not an integer.
 
 =head2 _file_cc_data ($file_obj, $cc_hash, $end_hash)
 
