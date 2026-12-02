@@ -982,14 +982,19 @@ static void cover_current_statement(pTHX) {
   }
 }
 
+/* Add one to a count and stop at the largest IV */
+static IV dc_count_inc(IV c) {
+  return c < IV_MAX ? c + 1 : c;
+}
+
 static void add_branch(pTHX_ OP *op, int br) {
   dMY_CXT;
   AV  *branches = dc_av_cached_fetch(aTHX_ &MY_CXT.av_cache, MY_CXT.branches,
                                      op, hash_op_identity(op), 2);
   SV **count    = av_fetch(branches, br, 1);
-  int  c        = SvTRUE(*count) ? SvIV(*count) + 1 : 1;
+  IV   c        = SvTRUE(*count) ? dc_count_inc(SvIV(*count)) : 1;
   sv_setiv(*count, c);
-  NDEB(D(L, "Adding branch making %d at %p\n", c, op));
+  NDEB(D(L, "Adding branch making %" IVdf " at %p\n", c, op));
 }
 
 static AV *get_conditional_array(pTHX_ OP *op) {
@@ -1024,9 +1029,9 @@ static void add_conditional(pTHX_ OP *op, int cond) {
   SV **count = av_fetch(get_conditional_array(aTHX_ op), cond, 1);
   int true_ish = (op->op_type == OP_DOR || op->op_type == OP_DORASSIGN)
     ? SvOK(*count) : SvTRUE(*count);
-  int  c     = true_ish ? SvIV(*count) + 1 : 1;
+  IV   c     = true_ish ? dc_count_inc(SvIV(*count)) : 1;
   sv_setiv(*count, c);
-  NDEB(D(L, "Adding %d conditional making %d at %p\n", cond, c, op));
+  NDEB(D(L, "Adding %d conditional making %" IVdf " at %p\n", cond, c, op));
 }
 
 #ifdef USE_ITHREADS
@@ -2337,7 +2342,7 @@ static void dc_snapshot(pTHX_ dc_dctx *d) {
     {
       SV **vc = hv_fetch(vectors, buf, pos, 1);
       if (vc) {
-        int c = SvOK(*vc) ? SvIV(*vc) + 1 : 1;
+        IV c = SvOK(*vc) ? dc_count_inc(SvIV(*vc)) : 1;
         sv_setiv(*vc, c);
       }
     }

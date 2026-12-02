@@ -2560,7 +2560,8 @@ C<coverage_none>.
 =item C<coverage ($final)>
 
 The raw collected data.  A true argument finalises pending data for
-reporting.
+reporting.  A branch count, a condition count and the count of an observed MC/DC
+vector stop at the largest C<IV> and never wrap.
 
 =item C<get_key ($op)>
 

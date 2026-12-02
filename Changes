@@ -1,6 +1,8 @@
 Devel::Cover history
 
 {{$NEXT}}
+- Stop the count of a branch or a condition from becoming negative when it runs
+  2**31 times or more in one process (GH-944)
 - Keep the `each` position of a hash, `$.`, `eof`, the stat buffer `_` and `$!`
   of a covered program as they were when the program first runs a file, and
   clear `$!` when Devel::Cover has loaded, so that a loop that loads a module no
