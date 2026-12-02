@@ -1329,6 +1329,21 @@ sub _choose_canonical_files ($self, $runs, $digests, $uncoverable) {
   }
 }
 
+sub _check_counts ($counts, $criterion, $file) {
+  return if $criterion eq "time";
+  my $nested = $criterion eq "branch" || $criterion eq "condition";
+  my $bad    = "Devel::Cover: bad $criterion count for $file in the database\n";
+  die $bad unless ref $counts eq "ARRAY";
+  for my $entry (@$counts) {
+    next unless defined $entry;
+    die $bad if $nested && ref $entry ne "ARRAY";
+    for my $count ($nested ? @$entry : $entry) {
+      next unless defined $count;
+      die $bad if ref $count || $count !~ /\A[0-9]+\z/;
+    }
+  }
+}
+
 sub _cover_file (
   $self,  $file,        $f,       $r,     $st,
   $cover, $uncoverable, $digests, $files, $warned,
@@ -1355,6 +1370,8 @@ sub _cover_file (
     };
     my $cc  = $cf->{$criterion} ||= {};
     my $add = "add_$criterion";
+
+    _check_counts($fc, $criterion, $file);
 
     if ($criterion eq "condition") {
       $self->$add(
@@ -1889,6 +1906,11 @@ that the OO accessors work.
 Return a L<Devel::Cover::DB::Cover> object. From here all the coverage data may
 be accessed.
 
+Die when a run holds a count of any criterion except C<time> that is negative or
+not an integer. By then L</merge_runs> has already merged the runs into the
+database, so the database stays unusable until you delete it. C<cover> checks
+neither the counts of C<time> nor the counts of the observed MC/DC vectors.
+
   my $cover = $db->cover;
   for my $file ($cover->items) {
     print "$file\n";
@@ -2174,7 +2196,15 @@ become the reported name and hide the real file.
 Merge one file's coverage data from one run into the cover structure, keyed
 by the canonical name for the file's digest. Parse the file's uncoverable
 comments the first time its digest is seen and dispatch each criterion to
-its C<add_*> method.
+its C<add_*> method. Die when L</_check_counts> finds a bad count for a
+criterion.
+
+=head2 _check_counts ($counts, $criterion, $file)
+
+Die unless the counts of C<$criterion> for C<$file> in a run are an array of
+non-negative integers, or for branch and condition an array of arrays of
+non-negative integers. A count may be undefined, as may a branch or condition
+entry, and an integer may be a string of digits. Ignore the counts of C<time>.
 
 =head2 _uncoverable_mark_warnings ($criterion, $slot, $entry, $file, $line, $n)
 
