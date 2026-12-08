@@ -42,9 +42,11 @@ sub write_script ($name, $content) {
     open my $save_err, ">&", \*STDERR or die "Cannot dup STDERR: $!";
     close STDERR or die "Cannot close STDERR: $!";
     open STDERR, ">", \$err or die "Cannot redirect STDERR: $!";
-    $code->();
+    my $ok    = eval { $code->(); 1 };
+    my $error = $@;
     close STDERR or die "Cannot close STDERR: $!";
     open STDERR, ">&", $save_err or die "Cannot restore STDERR: $!";
+    die $error unless $ok;
     [split /(?<=\n)/, $err]
   }
 }
@@ -125,7 +127,9 @@ directory and return its path.
  my $warnings = warnings_from { $db->cover };
 
 Run C<$code> with STDERR captured and return an arrayref of the lines it
-wrote, keeping their trailing newlines.
+wrote, keeping their trailing newlines.  If C<$code> dies, restore STDERR and
+die again with the same error.  A block that catches its own error must copy
+C<$@> before it ends, because C<$@> is empty when C<warnings_from> returns.
 
 =head2 parse_comments ($source)
 

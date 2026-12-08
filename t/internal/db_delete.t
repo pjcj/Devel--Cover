@@ -26,7 +26,8 @@ use File::Spec ();
 use File::Temp qw( tempdir );
 use Test::More import => [qw( done_testing is isnt like ok )];
 
-use Devel::Cover::DB ();
+use Devel::Cover::DB             ();
+use Devel::Cover::Test::Internal qw( warnings_from );
 
 my $Tmpdir = tempdir(CLEANUP => 1);
 my $N      = 0;
@@ -54,24 +55,16 @@ sub entries ($path) {
   @entries
 }
 
-# dcwarn prints to STDERR rather than raising a warning, so capture the handle
-sub warnings_from ($code) {
-  my $err = "";
-  open my $save_err, ">&", \*STDERR or die "Cannot dup STDERR: $!";
-  close STDERR or die "Cannot close STDERR: $!";
-  open STDERR, ">", \$err or die "Cannot redirect STDERR: $!";
-  $code->();
-  close STDERR or die "Cannot close STDERR: $!";
-  open STDERR, ">&", $save_err or die "Cannot restore STDERR: $!";
-  $err
-}
-
 sub test_class_method_refuses_foreign_directory () {
-  my $path     = dir_with("precious.txt");
-  my $warnings = warnings_from sub { eval { Devel::Cover::DB->delete($path) } };
-  like $@, qr/not a coverage database/,
+  my $path = dir_with("precious.txt");
+  my $error;
+  my $warnings = warnings_from {
+    eval { Devel::Cover::DB->delete($path) };
+    $error = $@;
+  };
+  like $error, qr/not a coverage database/,
     "delete: class method refuses a foreign directory";
-  like $warnings, qr/found precious\.txt/,
+  like join("", @$warnings), qr/found precious\.txt/,
     "delete: class method names the unexpected file";
   ok -s File::Spec->catfile($path, "precious.txt"),
     "delete: class method leaves the contents alone";
@@ -81,21 +74,29 @@ sub test_instance_method_refuses_foreign_directory () {
   my $path = dir_with("precious.txt");
   my $db   = Devel::Cover::DB->new;
   $db->{db} = $path;
-  my $warnings = warnings_from sub { eval { $db->delete } };
-  like $@, qr/not a coverage database/,
+  my $error;
+  my $warnings = warnings_from {
+    eval { $db->delete };
+    $error = $@;
+  };
+  like $error, qr/not a coverage database/,
     "delete: instance method refuses a foreign directory";
-  like $warnings, qr/found precious\.txt/,
+  like join("", @$warnings), qr/found precious\.txt/,
     "delete: instance method names the unexpected file";
   ok -s File::Spec->catfile($path, "precious.txt"),
     "delete: instance method leaves the contents alone";
 }
 
 sub test_substring_names_also_refused () {
-  my $path     = dir_with(qw( test_runs/ test_runs/file.txt ));
-  my $warnings = warnings_from sub { eval { Devel::Cover::DB->delete($path) } };
-  like $@, qr/not a coverage database/,
+  my $path = dir_with(qw( test_runs/ test_runs/file.txt ));
+  my $error;
+  my $warnings = warnings_from {
+    eval { Devel::Cover::DB->delete($path) };
+    $error = $@;
+  };
+  like $error, qr/not a coverage database/,
     "delete: refuses a directory whose entries merely contain 'runs'";
-  like $warnings, qr/found test_runs/,
+  like join("", @$warnings), qr/found test_runs/,
     "delete: names the substring-named entry";
   ok -s File::Spec->catfile($path, "test_runs", "file.txt"),
     "delete: the substring-named contents survive";
