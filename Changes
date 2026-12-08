@@ -1,6 +1,9 @@
 Devel::Cover history
 
 {{$NEXT}}
+- Stop with an error when the database holds a count or a complexity that is
+  negative or is not an integer. `cover` used such a value as it was, and the
+  HTML reports wrote any markup in it into the page (GH-946)
 - Stop the count of a branch or a condition from becoming negative when it runs
   2**31 times or more in one process (GH-944)
 - Keep the `each` position of a hash, `$.`, `eof`, the stat buffer `_` and `$!`
