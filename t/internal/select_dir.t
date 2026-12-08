@@ -26,6 +26,7 @@ use File::Path qw( make_path );
 use File::Spec ();
 
 use Devel::Cover::DB             ();
+use Devel::Cover::Test::Internal qw( warnings_from );
 use Devel::Cover::Test::Showcase qw(
   create_cover_db
   run_cover
@@ -199,6 +200,20 @@ sub write_file ($path, $content) {
   close $fh or die "Can't close $path: $!";
 }
 
+# Run cover on a showcase db and check the two warnings that its fixture gives.
+sub cover_capturing ($db) {
+  local $Devel::Cover::Silent = 0;
+  my $cover;
+  my $warnings = warnings_from { $cover = $db->cover };
+  is @$warnings, 2, "cover gives two warnings";
+  like $warnings->[0], qr|MC/DC decision at .*/Covered/Logic\.pm:49 |,
+    "cover warns about the MC/DC condition limit";
+  like $warnings->[1],
+    qr|condition left is deprecated .* at .*/Covered/Markers\.pm:28$|,
+    "cover warns about the deprecated uncoverable marker";
+  $cover
+}
+
 # Skip a blib copy of a covered file but keep a blib file with no lib twin.
 sub test_blib_twin_skipped () {
   my ($tmpdir, $libdir) = setup_lib_dir;
@@ -215,7 +230,7 @@ sub test_blib_twin_skipped () {
 
   my $db = Devel::Cover::DB->new(db => $cover_db)->merge_runs;
   $db->{files} = [$copy, $blibmod];
-  my $cover = $db->cover;
+  my $cover = cover_capturing($db);
 
   ok !defined $cover->file($copy), "blib copy of a covered file adds no row";
   my $lib = $cover->file($calc);
@@ -240,7 +255,7 @@ sub test_content_twin_skipped () {
 
   my $db = Devel::Cover::DB->new(db => $cover_db)->merge_runs;
   $db->{files} = [$copy, $uncovered];
-  my $cover = $db->cover;
+  my $cover = cover_capturing($db);
 
   ok !defined $cover->file($copy), "copy of a covered file adds no row";
   my $file = $cover->file($uncovered);
@@ -275,7 +290,7 @@ sub test_relative_blib_twin_skipped () {
   make_path("blib/lib/Covered");
   write_file($copy, slurp($lib) . "# a blib copy\n");
   $db->{files} = [$copy];
-  my $cover = $db->cover;
+  my $cover = cover_capturing($db);
   chdir $cwd or die "Can't chdir $cwd: $!";
 
   ok !defined $cover->file($copy), "relative blib copy adds no row";
@@ -299,7 +314,7 @@ sub test_blib_parent_twin_skipped () {
   make_path($blibdir);
   write_file($copy, slurp("$libdir/Covered/Calc.pm") . "# a blib copy\n");
   $db->{files} = [$copy];
-  my $cover = $db->cover;
+  my $cover = cover_capturing($db);
 
   ok !defined $cover->file($copy), "blib copy below a blib parent adds no row";
   my $file = $cover->file($lib);
