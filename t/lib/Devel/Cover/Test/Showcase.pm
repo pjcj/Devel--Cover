@@ -13,7 +13,13 @@ use feature qw( postderef signatures );
 no warnings qw( experimental::postderef experimental::signatures );
 
 use Exporter qw( import );
-our @EXPORT_OK = qw( create_cover_db run_cover setup_lib_dir slurp );
+our @EXPORT_OK = qw(
+  create_cover_db
+  fixture_options
+  run_cover
+  setup_lib_dir
+  slurp
+);
 
 use Cwd            qw( realpath );
 use File::Basename qw( dirname );
@@ -32,8 +38,7 @@ sub slurp ($path) {
 }
 
 sub run_cover (@args) {
-  local $ENV{DEVEL_COVER_SELF};
-  delete $ENV{DEVEL_COVER_SELF};
+  delete local @ENV{qw( DEVEL_COVER_SELF PERL5OPT )};
   my $cmd = join " ", "$^X -Iblib/lib -Iblib/arch", $Cover, @args;
   my $out = `$cmd 2>&1`;
   ($out, $? >> 8)
@@ -505,6 +510,13 @@ sub setup_lib_dir () {
   ($tmpdir, $libdir)
 }
 
+sub fixture_options ($options) {
+  my ($line) = ($options // "") =~ /(.*)/;
+  my @o      = split /(?<!\\),/, $line;
+  my ($last) = grep $o[$_] eq "-replace_ops", reverse 0 .. $#o;
+  defined $last ? join ",", grep defined, @o[$last, $last + 1] : ""
+}
+
 sub create_cover_db ($tmpdir, $libdir) {
   my $cover_db = File::Spec->catdir($tmpdir, "cover_db");
   # quotemeta escapes the path for use as a regex in Devel::Cover's -select
@@ -515,8 +527,8 @@ sub create_cover_db ($tmpdir, $libdir) {
   my $select = quotemeta $libdir;
   $select =~ s|\\|\\\\|g if $^O eq "MSWin32";
 
-  local $ENV{DEVEL_COVER_SELF};
-  delete $ENV{DEVEL_COVER_SELF};
+  delete local $ENV{DEVEL_COVER_SELF};
+  local $ENV{DEVEL_COVER_OPTIONS} = fixture_options($ENV{DEVEL_COVER_OPTIONS});
 
   my $oneliner = join " ", split /\n/, <<ONELINER =~ s/^  //gmr;
   use Covered::Calc;
@@ -648,6 +660,26 @@ non-Perl file exclusion).
 Returns C<($tmpdir, $libdir)>.  The tempdir is cleaned up automatically when
 C<$tmpdir> goes out of scope.
 
+=head2 fixture_options
+
+ my $kept = fixture_options($ENV{DEVEL_COVER_OPTIONS});
+
+Read C<$options> as Devel::Cover reads C<DEVEL_COVER_OPTIONS>, and return the
+C<-replace_ops> option that sets the mode. C<$options> may be undefined.
+
+Take the text up to the first newline and split it into tokens at each comma
+that has no backslash before it. Return the last C<-replace_ops> token and the
+token after it, joined by a comma, such as C<-replace_ops,0>. Return
+C<-replace_ops> alone when it is the last token, which turns the mode off.
+Return an empty string when C<-replace_ops> is not among the tokens. Keep the
+backslash of an escaped comma, so that a child perl reads the returned text as
+Devel::Cover read C<$options>.
+
+One difference from Devel::Cover remains. When an option that takes one value
+has none, as in C<-silent,-replace_ops,0>, Devel::Cover reads C<-replace_ops> as
+that value and not as an option, but C<fixture_options> still returns
+C<-replace_ops,0>.
+
 =head2 create_cover_db
 
  my $cover_db = create_cover_db($tmpdir, $libdir);
@@ -659,14 +691,18 @@ and C<$libdir> should be the values returned by L</setup_lib_dir>.
 Only the C<Covered::> side is exercised; the C<Uncovered::> modules are never
 loaded, so they appear as untested files when C<--select_dir> is used.
 
+Clear C<DEVEL_COVER_SELF> for the child perl, and keep only the C<-replace_ops>
+option of C<DEVEL_COVER_OPTIONS>, so that the other options of an outer coverage
+run, such as C<-db>, do not apply to it.
+
 =head2 run_cover
 
  my ($output, $exit_code) = run_cover(@args);
 
 Run C<bin/cover> with the given arguments, using the current C<$^X> and the blib
-paths so that the development version of Devel::Cover is
-used. C<DEVEL_COVER_SELF> is temporarily cleared to avoid self-coverage
-interference.
+paths so that the development version of Devel::Cover is used. Clear
+C<DEVEL_COVER_SELF> and C<PERL5OPT> for the child, so that it does not run under
+coverage when the calling test does.
 
 =head2 slurp
 
