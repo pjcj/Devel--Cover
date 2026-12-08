@@ -35,11 +35,17 @@ package Foo;
 sub pick {
   my ($x, $y) = @_;
   if ($x) { return 1 }
-  return $x || $y;
+  my $r = $x || $y;
+  return $r;
 }
 
 1;
 PERL
+
+my @Bad = (
+  "<b>", "3<b>", "-1", "+1", "1.5", "Inf", "NaN", "1e3", " 3", "3 ", "3\n",
+  "",    -2_147_483_648, [1], {},
+);
 
 sub build_db ($runs = 1) {
   my $tmpdir = realpath(tempdir(CLEANUP => 1));
@@ -97,6 +103,27 @@ sub set_count ($db, $criterion, $value, $only = undef) {
   $set or die "Cannot find a $criterion count to set in $db";
 }
 
+sub set_vector_count ($db, $value) {
+  my $set = 0;
+  for my $file (db_files($db, "runs/*/cover.*")) {
+    edit_file(
+      $file,
+      sub ($data) {
+        for my $run (values $data->{runs}->%*) {
+          my $inputs = $run->{decision_inputs} or next;
+          for my $name (grep /Foo\.pm$/, keys %$inputs) {
+            for my $vectors (grep defined, $inputs->{$name}->@*) {
+              $vectors->{$_} = $value for keys %$vectors;
+              $set += keys %$vectors;
+            }
+          }
+        }
+      },
+    );
+  }
+  $set or die "Cannot find a vector count to set in $db";
+}
+
 sub set_complexity ($db, $value) {
   my $set = 0;
   for my $file (db_files($db, "structure/*")) {
@@ -139,6 +166,11 @@ sub test_cover_dies () {
       qr/\ADevel::Cover: bad $criterion count for .*Foo\.pm in the /,
       "a bad $criterion count stops cover";
   }
+  my (undef, $db) = build_db;
+  set_vector_count($db, "<b>");
+  like cover_error($db),
+    qr|\ADevel::Cover: bad MC/DC vector count for .*Foo\.pm in the |,
+    "a bad MC/DC vector count stops cover";
 }
 
 sub test_second_run () {
@@ -197,11 +229,7 @@ sub test_check_counts () {
       "good $criterion counts are accepted"
       or diag $@;
   }
-  my @bad = (
-    "<b>", "3<b>", "-1", "+1", "1.5", "Inf", "NaN", "1e3", " 3", "3 ", "3\n",
-    "",    -2_147_483_648, [1], {},
-  );
-  for my $value (@bad) {
+  for my $value (@Bad) {
     my $name = ref $value || "'$value'" =~ s/\n/\\n/r;
     for my $case ([statement => [1, $value]], [branch => [[1, $value]]]) {
       my ($criterion, $counts) = @$case;
@@ -236,6 +264,48 @@ sub test_check_counts () {
       "$criterion counts of the wrong form are refused";
     is $@, "Devel::Cover: bad $criterion count for a.pl in the database\n",
       "the error names the criterion and the file";
+  }
+}
+
+sub test_check_vector_counts () {
+  my @good = (
+    ["an undefined value",    undef],
+    ["an empty array",        []],
+    ["an empty entry",        [{}]],
+    ["an undefined entry",    [undef, { "0|1" => 1 }]],
+    ["digits and undef",      [{ "0|0" => 0, "0|1" => "12", "1|X" => undef }]],
+    ["a count of 2**31",      [{ "0|1" => 2_147_483_648 }]],
+    ["the largest 64-bit IV", [{ "0|1" => "9223372036854775807" }]],
+  );
+  for my $case (@good) {
+    my ($what, $vectors) = @$case;
+    ok eval { Devel::Cover::DB::_check_vector_counts($vectors, "a.pl"); 1 },
+      "$what is accepted"
+      or diag $@;
+  }
+  my $error = "Devel::Cover: bad MC/DC vector count for a.pl in the database\n";
+  for my $value (@Bad) {
+    my $name    = ref $value || "'$value'" =~ s/\n/\\n/r;
+    my $vectors = [{ "0|1" => $value }];
+    ok !eval { Devel::Cover::DB::_check_vector_counts($vectors, "a.pl"); 1 },
+      "the vector count $name is refused";
+    is $@, $error, "the error for the vector count $name names the file";
+  }
+  my @refused = (
+    ["a bad count in entry 2",        [{ "0|1" => 1 }, { "0|1" => "<b>" }]],
+    ["a bad count after undef",       [undef,          { "0|1" => "<b>" }]],
+    ["a bad count beside a good one", [{ "0|0" => 1, "0|1" => "<b>" }]],
+    ["a hash of vectors",             {}],
+    ["a string of vectors",           "3"],
+    ["an entry that is an array",     [[1]]],
+    ["an entry that is a string",     ["<b>"]],
+    ["a non-ASCII digit",             [{ "0|1" => "\x{663}" }]],
+  );
+  for my $case (@refused) {
+    my ($what, $vectors) = @$case;
+    ok !eval { Devel::Cover::DB::_check_vector_counts($vectors, "a.pl"); 1 },
+      "$what is refused";
+    is $@, $error, "the error for $what names the file";
   }
 }
 
@@ -281,6 +351,7 @@ sub main () {
   test_second_run;
   test_cover_command;
   test_check_counts;
+  test_check_vector_counts;
   test_bad_complexity;
   done_testing;
 }

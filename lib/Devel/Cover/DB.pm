@@ -1346,6 +1346,20 @@ sub _check_counts ($counts, $criterion, $file) {
   }
 }
 
+sub _check_vector_counts ($vectors, $file) {
+  return unless defined $vectors;
+  my $bad = "Devel::Cover: bad MC/DC vector count for $file in the database\n";
+  die $bad unless ref $vectors eq "ARRAY";
+  for my $entry (@$vectors) {
+    next     unless defined $entry;
+    die $bad unless ref $entry eq "HASH";
+    for my $count (values %$entry) {
+      next unless defined $count;
+      die $bad if ref $count || $count !~ /\A[0-9]+\z/;
+    }
+  }
+}
+
 sub _cover_file (
   $self,  $file,        $f,       $r,     $st,
   $cover, $uncoverable, $digests, $files, $warned,
@@ -1376,6 +1390,7 @@ sub _cover_file (
     _check_counts($fc, $criterion, $file);
 
     if ($criterion eq "condition") {
+      _check_vector_counts($r->{decision_inputs}{$file}, $file);
       $self->$add(
         $cc, $sc, $fc,
         $uncoverable->{$digest}{$criterion},
@@ -1908,10 +1923,10 @@ that the OO accessors work.
 Return a L<Devel::Cover::DB::Cover> object. From here all the coverage data may
 be accessed.
 
-Die when a run holds a count of any criterion except C<time> that is negative or
-not an integer. By then L</merge_runs> has already merged the runs into the
-database, so the database stays unusable until you delete it. C<cover> checks
-neither the counts of C<time> nor the counts of the observed MC/DC vectors.
+Die when a run holds a count that is negative or not an integer, whether it is
+the count of a criterion or of an observed MC/DC vector. By then L</merge_runs>
+has already merged the runs into the database, so the database stays unusable
+until you delete it. C<cover> does not check the counts of C<time>.
 
   my $cover = $db->cover;
   for my $file ($cover->items) {
@@ -2199,7 +2214,8 @@ Merge one file's coverage data from one run into the cover structure, keyed
 by the canonical name for the file's digest. Parse the file's uncoverable
 comments the first time its digest is seen and dispatch each criterion to
 its C<add_*> method. Die when L</_check_counts> finds a bad count for a
-criterion.
+criterion, or L</_check_vector_counts> finds a bad count of an observed MC/DC
+vector.
 
 =head2 _check_counts ($counts, $criterion, $file)
 
@@ -2207,6 +2223,13 @@ Die unless the counts of C<$criterion> for C<$file> in a run are an array of
 non-negative integers, or for branch and condition an array of arrays of
 non-negative integers. A count may be undefined, as may a branch or condition
 entry, and an integer may be a string of digits. Ignore the counts of C<time>.
+
+=head2 _check_vector_counts ($vectors, $file)
+
+Die unless the observed MC/DC vectors of C<$file> in a run are an array of
+hashes whose values are non-negative integers. The array may be undefined, as
+may an entry or a count, and an integer may be a string of digits. Ignore the
+keys of a hash.
 
 =head2 _uncoverable_mark_warnings ($criterion, $slot, $entry, $file, $line, $n)
 
