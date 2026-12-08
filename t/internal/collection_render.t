@@ -105,13 +105,16 @@ sub render ($in, $out, $build, $roots = ["$Tmp/cpan"]) {
   chdir $Tmp or die "Can't chdir $Tmp: $!";
 
   open my $saved_stdout, ">&", \*STDOUT     or die "Can't save STDOUT: $!";
+  open my $saved_stderr, ">&", \*STDERR     or die "Can't save STDERR: $!";
   open STDOUT,           ">",  "$in.stdout" or die "Can't redirect STDOUT: $!";
+  open STDERR,           ">",  "$in.stderr" or die "Can't redirect STDERR: $!";
   my $err = do {
     local $@;
     eval { $c->render_export($in, $out) };
     $@
   };
   open STDOUT, ">&", $saved_stdout or die "Can't restore STDOUT: $!";
+  open STDERR, ">&", $saved_stderr or die "Can't restore STDERR: $!";
   chdir $cwd or die "Can't chdir $cwd: $!";
 
   my $args = "$build/cover_args";
@@ -119,6 +122,7 @@ sub render ($in, $out, $build, $roots = ["$Tmp/cpan"]) {
     err    => $err,
     args   => -e $args ? slurp($args) : "",
     stdout => slurp("$in.stdout"),
+    stderr => slurp("$in.stderr"),
   }
 }
 
@@ -126,7 +130,8 @@ sub test_render_writes_report () {
   my ($in, $out, $build) = dirs;
   make_export $in, $build;
   my $r = render($in, $out, $build);
-  is $r->{err}, "", "render succeeds";
+  is $r->{err},    "", "render succeeds";
+  is $r->{stderr}, "", "render prints nothing to stderr";
   ok -e "$out/index.html", "render writes the html report";
   ok -e "$out/cover.json", "render writes the json summary";
   my @runs = split /\n/, $r->{args};
@@ -255,6 +260,8 @@ sub test_render_requires_output () {
   local $ENV{FAKE_COVER_FAIL} = 1;
   my $r = render($in, $out, $build);
   like $r->{err}, qr/Can't run/, "render fails when cover fails";
+  like $r->{stderr}, qr/\AError running .* \(exit 1\)\n\z/,
+    "render warns that cover failed";
   ok !-e "$out/index.html", "no report is written when cover fails";
 }
 

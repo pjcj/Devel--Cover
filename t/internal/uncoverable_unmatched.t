@@ -23,23 +23,11 @@ use lib "$FindBin::Bin/../lib", $FindBin::Bin,
 
 use Test::More import => [qw( done_testing is like )];
 
-use Devel::Cover::Test::Internal qw( run_under_cover write_script );
-
-{
-  no feature "signatures";
-
-  sub warnings_from (&) {
-    my ($code) = @_;
-    my $err = "";
-    open my $save_err, ">&", \*STDERR or die "Cannot dup STDERR: $!";
-    close STDERR or die "Cannot close STDERR: $!";
-    open STDERR, ">", \$err or die "Cannot redirect STDERR: $!";
-    $code->();
-    close STDERR or die "Cannot close STDERR: $!";
-    open STDERR, ">&", $save_err or die "Cannot restore STDERR: $!";
-    [split /(?<=\n)/, $err]
-  }
-}
+use Devel::Cover::Test::Internal qw(
+  run_under_cover
+  warnings_from
+  write_script
+);
 
 sub cover_warnings ($label, $source, %opts) {
   my $script = write_script("$label.pl", $source);
